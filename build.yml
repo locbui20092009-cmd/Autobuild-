@@ -1,0 +1,52 @@
+name: Build APK
+
+on:
+  push:
+    paths:
+      - project.zip
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Giải nén và build
+        run: |
+          set -euo pipefail
+          mkdir src
+          unzip -q project.zip -d src
+          settings=$(find src -name 'settings.gradle*' -not -path '*/__MACOSX/*' | awk '{print length, $0}' | sort -n | sed -n 1p | cut -d' ' -f2-)
+          if [ -z "$settings" ]; then
+            echo "::error::Không thấy settings.gradle trong project.zip"
+            exit 1
+          fi
+          cd "$(dirname "$settings")"
+          rm -f local.properties
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' gradlew
+            bash gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          find . -path '*/outputs/apk/*' -name '*.apk' -exec cp {} "$GITHUB_WORKSPACE/out/" \;
+
+      - name: Đăng file APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" out/*.apk \
+            --title "Bản build ${{ github.run_number }}" --notes "APK debug"
